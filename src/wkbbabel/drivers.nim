@@ -25,6 +25,7 @@ type
 const
   markerBegin* = "__WKBDRV_BOR__"
   markerEnd* = "__WKBDRV_END__"
+  readyToken* = "WKBDRVxREADY"    ## a session's driver is in place (each `ready` prints it)
 
 const rDriver* = Driver(
   prime: ".wkbdrv_run <- function(path, nonce) { cat(paste0(\"__WKBDRV\",\"_BOR__\"), nonce, \"\\n\"); " &

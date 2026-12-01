@@ -13,6 +13,9 @@
 
 import std/[strutils, tables, os, osproc, tempfiles, sets, algorithm, sequtils, times]
 import wkbcore
+const cacheDirective = "#%cache "
+  ## first line of a `:cache yes` nimteractive block: the session keeps its
+  ## values under that key (wkbenchless nimsession; older editors run it as a comment)
 import wkbproc                # runCmd: a missing tool is exit 127, never a crash
 import wkbbabel/[blocks, settings, results]
 export blocks, settings, results    # extensions (wkb-export) use the block table and its parts
@@ -405,13 +408,27 @@ proc babelExecuteImpl(app: var App; force: bool) =
     for x in blockTable(app):
       if x.header == b: bi = x; haveInfo = true; break
   let isR = lang.toLowerAscii == "r"
+  let isNimt = lang.toLowerAscii == "nimteractive"   # the warm Nim session (nimsession)
   let rdata = if haveInfo: cacheDir(app) / (bi.hash & ".RData") else: ""
   # `:cache yes` and unchanged since its results were made: don't re-run it.
   # If the session lacks its objects (restarted, crashed), an R block reloads
   # them from its cache file instead; one never saved there simply runs.
   if haveInfo and bi.cache and not force and hasResults and bi.storedHash == bi.hash:
-    if bi.hash in app.ranIn.getOrDefault(sessKey) or not isR:
+    if bi.hash in app.ranIn.getOrDefault(sessKey) or not (isR or isNimt):
       app.msg = "cache hit: results up to date (babel-execute-force re-runs it)"
+      return
+    if isNimt:
+      # the session keeps a :cache block's values itself: sent with its key, it
+      # loads them (computes them only if they were never saved); its results
+      # stay as they are
+      let lj = s.submit(cacheDirective & bi.hash & "\n" & body)
+      gRuns[lj.id] = BlockRun(kind: brCacheLoad, hash: bi.hash, filePath: app.filePath)
+      app.jobs.add AppJob(kind: jkTask, job: lj, sessKey: sessKey,
+                          label: "nimteractive cache load @line " & $(b + 1), fromCtl: app.ctlOrigin,
+                          onDone: cacheLoadDone)
+      app.lastJobIds.add lj.id
+      noteCtlJob(app, sessKey)
+      app.msg = "cache hit: loading the block's values (job " & $lj.id & ")"
       return
     if fileExists(rdata):
       let lj = s.submit("load(" & rStr(rdata) & ", envir = globalenv())\n")
@@ -423,6 +440,8 @@ proc babelExecuteImpl(app: var App; force: bool) =
       noteCtlJob(app, sessKey)
       app.msg = "cache hit: restoring the block's objects (job " & $lj.id & ")"
       return
+  if haveInfo and bi.cache and isNimt:
+    body = cacheDirective & bi.hash & " run\n" & body  # run (results wanted), values kept
   if haveInfo and bi.cache and isR:
     # Keep the block's code next to its objects: the save snippet parses it to
     # find what the block assigns.
