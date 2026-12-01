@@ -1,0 +1,8 @@
+{
+  "name": "wkb-babel",
+  "version": "0.1.0",
+  "description": "Org-babel: run src blocks in R, Python, Julia and bash sessions, #+RESULTS with content hashes, run-stale, :cache; its library half reruns notebooks for Cartouche",
+  "kind": "native",
+  "entry": "orgbabel.nim",
+  "requires": []
+}

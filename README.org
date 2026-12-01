@@ -1,20 +1,60 @@
 #+TITLE: wkb-babel
 
-Org src blocks run the wkbenchless way, as a library shared by wkbenchless
-(the editor) and Cartouche (Reproduce):
+Org-babel for [[https://github.com/lf-araujo/wkbenchless][wkbenchless]]: run an org file's src blocks in R, Python,
+Julia and bash sessions and keep their results below them -- and the same
+machinery as a plain Nim library, which Cartouche uses to rerun a paper's
+notebooks during peer review, exactly as they were run.
 
-- =blocks= :: parse a document's blocks (names, =:depends= / =:var=
-  dependencies, =#+header:= lines and =#+PROPERTY= defaults); content hashes
-  stored as =#+RESULTS[<hash>]:=, and =stale= when results are older than
-  their code.
-- =settings= :: how a block runs: session, remote host (=:ssh=, TRAMP
-  =:dir=), =:file= figures and their R device, raw/drawer results, =:eval=.
-- =drivers= :: the R, Python, Julia and bash drivers a session is primed with;
-  each run's output lies between BEGIN/END markers.
+* In the editor
+
+#+begin_src sh
+wkbenchless ctl package-install wkb-babel --rebuild    # or M-x package-install
+#+end_src
+
+- =C-c C-c= runs the block at the cursor in its =:session=; a placeholder
+  line holds its place while it runs (the editor stays responsive), then its
+  =#+RESULTS= replace it. =C-c C-b= runs every block, top to bottom.
+- Results carry a content hash, =#+RESULTS[<hash>]:=, over the code, the
+  header args and the hashes of what the block depends on (=:depends a b=, or
+  org's =:var x=a=). =M-x run-stale= reruns what changed (make-style);
+  =M-x babel-execute-deps= runs a block after its stale dependencies.
+- =:cache yes=: an unchanged block is not rerun; an R block's objects are
+  kept in =.wkb-cache/= and restored into a fresh session.
+- =:file fig.png= draws a figure (R: the device from the extension) and links
+  it; from a remote session (=:ssh=, TRAMP =:dir=) the file is fetched back.
+- =M-x infer-block-deps= writes R blocks' =:depends= from the code.
+- Over the control socket: =blocks=, =run-block [line|name] [--deps]
+  [--force]=, =run-all=, =run-stale=, =infer-deps=.
+
+The editor's sessions (=eval=, the objects pane) use this package's drivers;
+wkbenchless needs it installed.
+
+* As a library
+
+#+begin_src nim
+import wkbbabel   # blocks, settings, drivers, results, batch
+#+end_src
+
+- =blocks= :: parse a document's blocks (names, dependencies, =#+header:=
+  lines, =#+PROPERTY= defaults), compute content hashes, find =stale= results.
+- =settings= :: how a block runs: session, remote host, =:file= and its R
+  device, raw/drawer results, =:eval=.
+- =drivers= :: the R, Python, Julia and bash run drivers; a run's output lies
+  between BEGIN/END markers.
 - =results= :: =#+RESULTS= written (=resultLines=) and read back
   (=storedResult=), wkbenchless's forms and org-babel's.
-- =batch= :: a session's blocks as one non-interactive program, and its
-  printout split per block -- for reproducing a notebook.
+- =batch= :: a session's blocks as one non-interactive program, its printout
+  split per block -- for reproducing a notebook somewhere else.
 
-Tests: =nim c -r --path:src tests/test_babel.nim= (R, Python, Julia and bash
-parts run when the interpreter is installed).
+Requires =checksums= (nimble).
+
+* Tests
+
+=nim c -r --path:src tests/test_babel.nim= tests the library (R, Python,
+Julia and bash parts run when the interpreter is installed).
+=tests/test_orgbabel.nim= and =tests/test_async_babel.nim= test the editor
+half and run with the editor's =nimble test= while the package is installed.
+
+* License
+
+MIT
