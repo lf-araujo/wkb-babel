@@ -1,0 +1,20 @@
+#+TITLE: wkb-babel
+
+Org src blocks run the wkbenchless way, as a library shared by wkbenchless
+(the editor) and Cartouche (Reproduce):
+
+- =blocks= :: parse a document's blocks (names, =:depends= / =:var=
+  dependencies, =#+header:= lines and =#+PROPERTY= defaults); content hashes
+  stored as =#+RESULTS[<hash>]:=, and =stale= when results are older than
+  their code.
+- =settings= :: how a block runs: session, remote host (=:ssh=, TRAMP
+  =:dir=), =:file= figures and their R device, raw/drawer results, =:eval=.
+- =drivers= :: the R, Python, Julia and bash drivers a session is primed with;
+  each run's output lies between BEGIN/END markers.
+- =results= :: =#+RESULTS= written (=resultLines=) and read back
+  (=storedResult=), wkbenchless's forms and org-babel's.
+- =batch= :: a session's blocks as one non-interactive program, and its
+  printout split per block -- for reproducing a notebook.
+
+Tests: =nim c -r --path:src tests/test_babel.nim= (R, Python, Julia and bash
+parts run when the interpreter is installed).
