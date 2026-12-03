@@ -4,7 +4,7 @@
 ## that is actually sent to the interpreter (an R figure block wrapped in its
 ## graphics device). Pure functions over the document's lines.
 
-import std/[os, strutils]
+import std/[os, strutils, tables]
 import ./blocks
 
 type
@@ -18,6 +18,25 @@ type
     rawResults*: bool          ## `:results raw` / `org`: output spliced verbatim
     drawerResults*: bool       ## `:results drawer`: verbatim inside :RESULTS:/:END:
     eval*: string              ## `:eval` value ("" none; "no"/"never" = never run)
+
+type
+  BlockCommand* = proc (code: string; st: RunSettings; docDir: string): string {.closure.}
+    ## Turns a block's code into a bash script that does the work (a renderer
+    ## run on the block's text, say); its output is the block's output, and a
+    ## line starting "Error" marks a failed run. `docDir` is the org file's
+    ## folder, which relative paths (`:file`, `:dir`) are relative to.
+
+var gBlockCommands*: Table[string, BlockCommand]
+  ## Languages that have no interpreter of their own: a block in one runs as a
+  ## bash job (its session's bash), so C-c C-c, run-all, staleness, `:cache`
+  ## and `:file` links work for it as for any block.
+
+proc registerBlockCommand*(lang: string; toShell: BlockCommand) =
+  ## Run `lang` blocks through `toShell` in bash -- e.g. wkb-mermaid's
+  ## `mermaid` blocks, drawn by the nimaid tool into their `:file`.
+  gBlockCommands[lang.toLowerAscii] = toShell
+
+proc isCommandLang*(lang: string): bool = gBlockCommands.hasKey(lang.toLowerAscii)
 
 proc parseSshDir*(v: string): tuple[host, path, meth: string] =
   ## TRAMP-style `/method:user@host:/path` -> (user@host, /path, method); a plain

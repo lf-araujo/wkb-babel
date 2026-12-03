@@ -28,6 +28,9 @@ type
     kind: BlockRunKind
     filePath, placeholder, fileOut, localPath, hash: string
     rawResults, drawerResults: bool
+    freshKey: string   ## "lang/session" the block is fresh in, when that is not
+                       ## the job's session (a command block runs in bash)
+    command: bool      ## a command block: a failed run shows its error, not a link
 
 var gRuns: Table[int, BlockRun]     ## job id -> what it is for
 
@@ -206,7 +209,8 @@ proc noteRan(app: var App; aj: AppJob) =
   ## A block's code ran without errors in this session: it is fresh there.
   let run = gRuns.getOrDefault(aj.job.id)
   if run.isNil or run.hash.len == 0 or aj.job.state != jsDone or hasErrorOutput(aj.job.output): return
-  app.ranIn.mgetOrPut(aj.sessKey, initHashSet[string]()).incl run.hash
+  let key = if run.freshKey.len > 0: run.freshKey else: aj.sessKey
+  app.ranIn.mgetOrPut(key, initHashSet[string]()).incl run.hash
 
 
 proc finishBabelJob*(app: var App; aj: var AppJob) =
@@ -219,7 +223,9 @@ proc finishBabelJob*(app: var App; aj: var AppJob) =
     aj.applied = true
     return
   let outp = cleanOutput(aj.job.output)
-  let repl = resultLines(outp, run.fileOut, run.rawResults, run.drawerResults)
+  let failed = run.command and hasErrorOutput(outp)
+  let repl = if failed: resultLines(outp, "", false)   # the error, not a link to no picture
+             else: resultLines(outp, run.fileOut, run.rawResults, run.drawerResults)
   var placed = false
   if app.filePath == run.filePath:
     placed = replacePlaceholder(app.ed, run.placeholder, repl)
@@ -362,10 +368,14 @@ proc babelExecuteImpl(app: var App; force: bool) =
 
   var bodyLines: seq[string]
   for i in b + 1 ..< e: bodyLines.add app.ed.getLineText(i)
-  app.curLang = lang.toLowerAscii; app.curSession = sessName   # keys are lower-lang
+  # A language with no interpreter of its own (registerBlockCommand) runs as a
+  # bash job: its session is bash's; the block stays in its own language.
+  let viaShell = isCommandLang(lang)
+  let replLang = if viaShell: "bash" else: lang
+  app.curLang = replLang.toLowerAscii; app.curSession = sessName   # keys are lower-lang
   # A remote session starts in `dir` (the :dir path on the host); a local one
   # ignores it (getSession uses `dir` only for remote sessions, at creation).
-  let s = getSession(app, lang, sessName, dir)
+  let s = getSession(app, replLang, sessName, dir)
   if s == nil:
     app.msg = if host.len > 0:
                 "could not start " & lang & " on " & host &
@@ -376,7 +386,10 @@ proc babelExecuteImpl(app: var App; force: bool) =
   # A `:file <path>` header (with graphics results) means the block draws a
   # figure: wrap the body in a graphics device so R saves it, then insert a
   # [[file:...]] link below the block instead of the raw output.
-  var body = st.runCode(dedentBody(bodyLines))
+  var body = if viaShell:
+               gBlockCommands[lang.toLowerAscii](dedentBody(bodyLines), st,
+                 if app.filePath.len > 0: app.filePath.parentDir else: getCurrentDir())
+             else: st.runCode(dedentBody(bodyLines))
 
   # A block whose previous run is still going keeps its placeholder: queuing it
   # again would overwrite that line and leave the first run nowhere to land.
@@ -401,7 +414,8 @@ proc babelExecuteImpl(app: var App; force: bool) =
 
   # Content hash (org blocks; Rmd chunks keep plain results): code + header args
   # + the hashes of its :depends/:var dependencies, stored in #+RESULTS[hash].
-  let sessKey = lang.toLowerAscii & "/" & sessName
+  let sessKey = replLang.toLowerAscii & "/" & sessName
+  let freshKey = if viaShell: lang.toLowerAscii & "/" & sessName else: ""
   var bi: BlockInfo
   var haveInfo = false
   if not isRmd:
@@ -414,7 +428,7 @@ proc babelExecuteImpl(app: var App; force: bool) =
   # If the session lacks its objects (restarted, crashed), an R block reloads
   # them from its cache file instead; one never saved there simply runs.
   if haveInfo and bi.cache and not force and hasResults and bi.storedHash == bi.hash:
-    if bi.hash in app.ranIn.getOrDefault(sessKey) or not (isR or isNimt):
+    if bi.hash in app.ranIn.getOrDefault(if viaShell: freshKey else: sessKey) or not (isR or isNimt):
       app.msg = "cache hit: results up to date (babel-execute-force re-runs it)"
       return
     if isNimt:
@@ -488,9 +502,10 @@ proc babelExecuteImpl(app: var App; force: bool) =
   app.ed.gotoLine(min(cur, app.ed.getLineCount() - 1) + 1, 0)   # gotoLine is 1-based
   gRuns[job.id] = BlockRun(kind: brBlock, filePath: app.filePath, placeholder: placeholder,
                            fileOut: fileOut, rawResults: rawResults, drawerResults: drawerResults,
-                           hash: (if haveInfo: bi.hash else: ""))
+                           hash: (if haveInfo: bi.hash else: ""),
+                           freshKey: freshKey, command: viaShell)
   app.jobs.add AppJob(kind: jkTask, job: job,
-                      sessKey: lang.toLowerAscii & "/" & sessName,
+                      sessKey: sessKey,
                       label: (if lang.len > 0: lang else: "?") & " block @line " & $(b + 1),
                       fromCtl: app.ctlOrigin, onDone: blockDone)
   app.lastJobIds.add job.id
@@ -550,7 +565,8 @@ proc runStale*(app: var App): string {.discardable.} =
   for idx in 0 ..< n:
     let bs = blockTable(app)
     if idx >= bs.len: break
-    if not gRepls.hasKey(bs[idx].lang) or isFresh(app, bs[idx]): continue
+    if not (gRepls.hasKey(bs[idx].lang) or isCommandLang(bs[idx].lang)) or
+       isFresh(app, bs[idx]): continue
     inc stale
     queueBlockAt(app, idx, false)
   app.ed.gotoLine(min(cur, app.ed.getLineCount() - 1) + 1, 0)
