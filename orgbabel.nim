@@ -515,8 +515,15 @@ proc babelExecuteImpl(app: var App; force: bool) =
   app.msg = "babel: queued " & (if lang.len > 0: lang else: "?") & " block (job " &
             $job.id & ")"
 
-proc babelExecute*(app: var App) = babelExecuteImpl(app, false)
-proc babelExecuteForce*(app: var App) = babelExecuteImpl(app, true)
+proc babelExecute*(app: var App) =
+  ## Run the src block at the cursor (C-c C-c) in its session. The run is
+  ## queued and the editor stays usable; #+RESULTS: shows it running, then
+  ## the output. With :cache yes, an unchanged block is not run again.
+  babelExecuteImpl(app, false)
+proc babelExecuteForce*(app: var App) =
+  ## Run the src block at the cursor even if :cache yes says its results
+  ## are current.
+  babelExecuteImpl(app, true)
 
 proc queueBlockAt(app: var App; idx: int; force: bool) =
   ## Queue block `idx` (re-located: earlier placeholders shift lines).
@@ -676,8 +683,8 @@ proc babelExecuteBuffer*(app: var App): string {.discardable.} =
   "queued: jobs " & ids.join(" ")
 
 proc babelExecuteBufferCmd*(app: var App) =
-  ## Command wrapper (M-x run-all / keybinding): run all blocks, leave the
-  ## summary in the status line.
+  ## Run every src block in the buffer, top to bottom, each in its session.
+  ## Blocks of one session run in order; different sessions in parallel.
   discard babelExecuteBuffer(app)
 
 # -- control-socket verbs ------------------------------------------------------
